@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>llamux</title>
+  <link rel="stylesheet" href="/app.css">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><text y='26' font-size='26'>🦙</text></svg>">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="logo">🦙</span> llamux</div>
+    <div class="loaded" id="loaded-model">no model loaded</div>
+    <nav class="tabs">
+      <button class="tab active" data-view="chat">Chat</button>
+      <button class="tab" data-view="models">Models</button>
+      <button class="tab" data-view="catalog">Catalog</button>
+    </nav>
+  </header>
+
+  <main>
+    <!-- Chat -->
+    <section class="view active" id="view-chat">
+      <div class="messages" id="messages">
+        <div class="empty" id="chat-empty">
+          <h1>Local inference, OpenAI-shaped</h1>
+          <p>Pick a model and start typing. Prompts are formatted with the chat
+             template embedded in each GGUF, so every family works unchanged.</p>
+        </div>
+      </div>
+      <form class="composer" id="composer">
+        <select id="model-select" title="Model"></select>
+        <textarea id="prompt" rows="1" placeholder="Send a message…" autocomplete="off"></textarea>
+        <button type="submit" id="send">Send</button>
+        <button type="button" id="stop" class="danger" hidden>Stop</button>
+      </form>
+    </section>
+
+    <!-- Installed models -->
+    <section class="view" id="view-models">
+      <div class="panel-head">
+        <h2>Installed models</h2>
+        <span class="muted" id="models-dir"></span>
+      </div>
+      <div id="models-list" class="cards"></div>
+    </section>
+
+    <!-- Catalog -->
+    <section class="view" id="view-catalog">
+      <div class="panel-head">
+        <h2>Catalog</h2>
+        <input id="catalog-filter" type="search" placeholder="Filter by name or family…">
+      </div>
+      <div id="downloads" class="downloads"></div>
+      <form class="custom-pull" id="custom-pull">
+        <input id="pull-repo" placeholder="HuggingFace repo (owner/Name-GGUF)" required>
+        <input id="pull-file" placeholder="file.gguf" required>
+        <button type="submit">Pull</button>
+      </form>
+      <div id="catalog-list" class="cards"></div>
+    </section>
+  </main>
+
+  <footer class="statusbar" id="statusbar">
+    <span class="stat" id="stat-ram">RAM —</span>
+    <span class="stat" id="stat-vram">VRAM —</span>
+    <span class="stat" id="stat-backend">backend —</span>
+    <span class="stat right" id="stat-self">llamux —</span>
+  </footer>
+
+  <script src="/app.js"></script>
+</body>
+</html>
