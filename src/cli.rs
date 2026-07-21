@@ -47,6 +47,9 @@ pub enum Command {
         /// Load this model at startup instead of waiting for a request.
         #[arg(short, long, value_name = "MODEL")]
         model: Option<String>,
+        /// Context window in tokens. Omit to size it from the model and VRAM.
+        #[arg(long, value_name = "N")]
+        ctx_size: Option<u32>,
         /// Don't open the web UI in a browser.
         #[arg(long)]
         no_browser: bool,
@@ -101,14 +104,18 @@ pub async fn run(cli: Cli) -> Result<()> {
         port: None,
         host: None,
         model: None,
+        ctx_size: None,
         no_browser: false,
     }) {
-        Command::Serve { port, host, model, no_browser } => {
+        Command::Serve { port, host, model, ctx_size, no_browser } => {
             if let Some(p) = port {
                 cfg.port = p;
             }
             if let Some(h) = host {
                 cfg.host = h;
+            }
+            if let Some(n) = ctx_size {
+                cfg.backend.ctx_size = n;
             }
             if no_browser {
                 cfg.open_browser = false;

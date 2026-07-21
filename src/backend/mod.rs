@@ -109,7 +109,18 @@ impl Backend {
     /// Returns early if the requested model is already loaded with the same
     /// context size, so repeated `/v1/chat/completions` calls are cheap.
     pub async fn load(&self, model: &ModelEntry, opts: &LoadOptions) -> Result<BackendStatus> {
-        let ctx_size = opts.ctx_size.unwrap_or(self.cfg.backend.ctx_size);
+        let free_vram = crate::system::primary_gpu_free_bytes();
+        let headroom = self.cfg.backend.vram_headroom_mb * 1024 * 1024;
+
+        // `0` means auto: size the window from the model's trained context and
+        // whatever VRAM is going spare.
+        let requested = opts.ctx_size.unwrap_or(self.cfg.backend.ctx_size);
+        let (ctx_size, ctx_reason) = if requested == 0 {
+            plan::auto_ctx(model, free_vram, headroom)
+        } else {
+            (requested, format!("context {requested} (explicitly configured)"))
+        };
+
         let mut guard = self.current.lock().await;
 
         if let Some(running) = guard.as_ref()
@@ -126,14 +137,8 @@ impl Backend {
         }
 
         let manual = opts.n_gpu_layers.or(self.cfg.backend.n_gpu_layers);
-        let plan = plan::plan(
-            model,
-            ctx_size,
-            crate::system::primary_gpu_free_bytes(),
-            self.cfg.backend.vram_headroom_mb * 1024 * 1024,
-            manual,
-        );
-        tracing::info!("{}: {}", model.id, plan.reason);
+        let plan = plan::plan(model, ctx_size, free_vram, headroom, manual);
+        tracing::info!("{}: {}, {}", model.id, ctx_reason, plan.reason);
 
         let exe = self.executable()?;
         // Refuse to start if something already owns the port, so we can never

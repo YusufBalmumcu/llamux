@@ -28,8 +28,8 @@ pub struct BackendConfig {
     /// implementation detail; clients always talk to the orchestrator.
     pub host: String,
     pub port: u16,
-    /// Default context window. `0` asks llama.cpp to use the model's trained
-    /// context length from GGUF metadata.
+    /// Context window in tokens. `0` (the default) sizes it automatically from
+    /// the model's trained context and free VRAM.
     pub ctx_size: u32,
     /// Layers to offload to the GPU. `None` means auto-detect from free VRAM.
     pub n_gpu_layers: Option<u32>,
@@ -64,7 +64,7 @@ impl Default for BackendConfig {
         Self {
             host: "127.0.0.1".to_string(),
             port: 8081,
-            ctx_size: 4096,
+            ctx_size: 0,
             n_gpu_layers: None,
             threads: None,
             parallel: 1,

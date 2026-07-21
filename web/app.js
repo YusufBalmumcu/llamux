@@ -338,7 +338,13 @@ $("#composer").addEventListener("submit", async (e) => {
   } catch (err) {
     if (err.name !== "AbortError") {
       body.textContent = answer;
-      addMessage("error", err.message);
+      // Running out of context is the one error a user can act on directly,
+      // so explain it rather than passing llama.cpp's wording straight through.
+      addMessage("error", /context size/i.test(err.message)
+        ? `${err.message}\n\nThe conversation no longer fits in the context window. `
+          + `Start a new chat, or load the model with a larger one: `
+          + `llamux serve --ctx-size 32768`
+        : err.message);
     }
   } finally {
     body.classList.remove("cursor");

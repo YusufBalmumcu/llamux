@@ -51,6 +51,52 @@ pub fn kv_cache_bytes(model: &ModelEntry, ctx: u32) -> u64 {
     2 * 2 * ctx * model.block_count * kv_heads * head_dim
 }
 
+/// Ceiling for auto-selected context. Many models advertise 128K+, which would
+/// reserve enormous KV cache for a window almost no chat actually uses.
+const AUTO_CTX_CAP: u32 = 32768;
+/// Below this a chat stops being useful, so we never auto-select less.
+const AUTO_CTX_FLOOR: u32 = 4096;
+
+/// Pick a context size for `model` from its trained window and free VRAM.
+///
+/// The hardcoded default used to be 4096 regardless of the model, which
+/// silently truncated conversations on models trained for far more. KV cache
+/// grows linearly with context, so the largest window that still fits in VRAM
+/// is a straightforward division.
+pub fn auto_ctx(model: &ModelEntry, free_vram: Option<u64>, headroom_bytes: u64) -> (u32, String) {
+    let trained = if model.context_length == 0 {
+        AUTO_CTX_FLOOR
+    } else {
+        model.context_length.min(u32::MAX as u64) as u32
+    };
+    let wanted = trained.min(AUTO_CTX_CAP);
+
+    let Some(free) = free_vram else {
+        // On CPU the KV cache competes with system RAM, so stay modest.
+        let ctx = wanted.min(8192);
+        return (ctx, format!("context {ctx} (CPU inference, trained for {trained})"));
+    };
+
+    let per_token = kv_cache_bytes(model, 1).max(1);
+    let available = free
+        .saturating_sub(headroom_bytes)
+        .saturating_sub(COMPUTE_OVERHEAD_BYTES)
+        .saturating_sub(model.size_bytes);
+
+    // Round down to a multiple of 1024; llama.cpp allocates in blocks anyway.
+    let fits = ((available / per_token) / 1024 * 1024).min(u32::MAX as u64) as u32;
+    let ctx = wanted.min(fits.max(AUTO_CTX_FLOOR));
+
+    let reason = if ctx >= trained {
+        format!("context {ctx} (the model's full trained window)")
+    } else if ctx == wanted {
+        format!("context {ctx} (capped; model trained for {trained})")
+    } else {
+        format!("context {ctx} (limited by free VRAM; model trained for {trained})")
+    };
+    (ctx, reason)
+}
+
 /// Choose `-ngl` for `model` at context size `ctx`.
 ///
 /// `manual` short-circuits the estimate; `free_vram` of `None` means no GPU was
@@ -203,6 +249,35 @@ mod tests {
     fn manual_override_wins() {
         let m = model(4.9, 32, 4096, 32, 8);
         assert_eq!(plan(&m, 4096, None, 0, Some(12)).n_gpu_layers, 12);
+    }
+
+    /// A 3B model on a 16 GB card should get its full trained window, not the
+    /// 4096 that used to be hardcoded.
+    #[test]
+    fn auto_ctx_uses_the_trained_window_when_vram_allows() {
+        let mut m = model(1.8, 36, 2048, 16, 2);
+        m.context_length = 32768;
+        let (ctx, why) = auto_ctx(&m, Some(13 * 1024 * 1024 * 1024), 1024 * 1024 * 1024);
+        assert_eq!(ctx, 32768, "{why}");
+    }
+
+    /// A 128K model must be capped rather than reserving KV for a window no
+    /// chat will use.
+    #[test]
+    fn auto_ctx_caps_enormous_windows() {
+        let mut m = model(4.9, 32, 4096, 32, 8);
+        m.context_length = 131072;
+        let (ctx, _) = auto_ctx(&m, Some(15 * 1024 * 1024 * 1024), 1024 * 1024 * 1024);
+        assert_eq!(ctx, AUTO_CTX_CAP);
+    }
+
+    /// Tight VRAM should shrink the window, never drop below the floor.
+    #[test]
+    fn auto_ctx_shrinks_but_respects_the_floor() {
+        let mut m = model(4.9, 32, 4096, 32, 8);
+        m.context_length = 131072;
+        let (ctx, _) = auto_ctx(&m, Some(6 * 1024 * 1024 * 1024), 1024 * 1024 * 1024);
+        assert!(ctx >= AUTO_CTX_FLOOR && ctx < AUTO_CTX_CAP);
     }
 
     /// Grouped-query attention should be reflected in the KV estimate: 8 KV
