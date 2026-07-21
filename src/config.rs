@@ -19,6 +19,15 @@ pub struct Config {
     /// Open the web UI in the default browser when `llamux serve` starts.
     pub open_browser: bool,
     pub backend: BackendConfig,
+
+    /// Path this config was loaded from. Not part of the file itself.
+    #[serde(skip)]
+    source: Option<PathBuf>,
+}
+
+/// Join `path` onto `base` unless it is already absolute.
+fn resolve_against(base: &Path, path: &Path) -> PathBuf {
+    if path.is_absolute() { path.to_path_buf() } else { base.join(path) }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -55,6 +64,7 @@ impl Default for Config {
             llama_server_path: None,
             open_browser: true,
             backend: BackendConfig::default(),
+            source: None,
         }
     }
 }
@@ -88,9 +98,26 @@ impl Config {
         }
         let text = std::fs::read_to_string(&path)
             .with_context(|| format!("reading config at {}", path.display()))?;
-        let cfg: Self = toml::from_str(&text)
+        let mut cfg: Self = toml::from_str(&text)
             .with_context(|| format!("parsing config at {}", path.display()))?;
+
+        // Relative paths are relative to the config file, not the working
+        // directory — otherwise a portable install would resolve `models`
+        // differently depending on where it was launched from.
+        if let Some(base) = path.parent() {
+            cfg.models_dir = resolve_against(base, &cfg.models_dir);
+            cfg.llama_server_path = cfg
+                .llama_server_path
+                .as_deref()
+                .map(|p| resolve_against(base, p));
+        }
+        cfg.source = Some(path);
         Ok(cfg)
+    }
+
+    /// Where this config was read from, if it came from a file.
+    pub fn source(&self) -> Option<&Path> {
+        self.source.as_deref()
     }
 
     /// Write the config out, creating parent directories as needed.
@@ -124,16 +151,26 @@ impl Config {
     }
 }
 
-pub fn default_config_path() -> PathBuf {
-    dirs::config_dir()
+/// Root of the install: the directory holding the llamux binary.
+///
+/// llamux is portable only. Config, models and llama.cpp all live beside the
+/// executable, so the whole install is one folder you can copy to another
+/// machine or a USB stick. Nothing is written to the user profile, and there is
+/// no hidden state to explain when something behaves unexpectedly.
+///
+/// Falls back to the working directory in the rare case the executable's own
+/// path cannot be determined.
+pub fn root() -> PathBuf {
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf))
         .unwrap_or_else(|| PathBuf::from("."))
-        .join("llamux")
-        .join("config.toml")
+}
+
+pub fn default_config_path() -> PathBuf {
+    root().join("config.toml")
 }
 
 pub fn default_models_dir() -> PathBuf {
-    dirs::data_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("llamux")
-        .join("models")
+    root().join("models")
 }

@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 
 use crate::backend::{self, Backend, LoadOptions};
 use crate::config::Config;
-use crate::models::download;
-use crate::models::{Registry, catalog};
+use crate::model_handler::download;
+use crate::model_handler::{Registry, catalog};
 use crate::server::AppState;
 use crate::system::human_bytes;
 
@@ -24,7 +24,7 @@ use crate::system::human_bytes;
     long_about = None
 )]
 pub struct Cli {
-    /// Path to config.toml (defaults to the per-user config directory).
+    /// Path to config.toml (defaults to one beside the llamux binary).
     #[arg(long, global = true, value_name = "PATH")]
     pub config: Option<PathBuf>,
 
@@ -89,7 +89,7 @@ pub enum Command {
     Rm { model: String },
     /// Check that llama-server and the models directory are usable.
     Doctor,
-    /// Write a config file pre-filled with the current defaults.
+    /// Set up the install folder: write config.toml and create models/.
     Init {
         /// Overwrite an existing config.
         #[arg(long)]
@@ -134,7 +134,7 @@ pub async fn run(cli: Cli) -> Result<()> {
         Command::Status => status(cfg).await,
         Command::Rm { model } => remove(cfg, &model),
         Command::Doctor => doctor(cfg),
-        Command::Init { force } => init(cfg, cli.config.as_deref(), force),
+        Command::Init { force } => init(cli.config.as_deref(), force),
     }
 }
 
@@ -488,7 +488,14 @@ async fn status(cfg: Config) -> Result<()> {
         }
     }
     println!("  models        {} in {}", registry.list().len(), cfg.models_dir.display());
-    println!("  config        {}", crate::config::default_config_path().display());
+    println!("  install       {}", crate::config::root().display());
+    match cfg.source() {
+        Some(path) => println!("  config        {}", path.display()),
+        None => println!(
+            "  config        none yet, using defaults (llamux init writes {})",
+            crate::config::default_config_path().display()
+        ),
+    }
 
     match backend::find_llama_server(&cfg) {
         Ok(path) => println!("  llama-server  {}", path.display()),
@@ -527,6 +534,12 @@ fn remove(cfg: Config, model: &str) -> Result<()> {
 
 fn doctor(cfg: Config) -> Result<()> {
     let mut problems = 0;
+
+    println!("ok    install folder: {}", crate::config::root().display());
+    match cfg.source() {
+        Some(path) => println!("ok    config: {}", path.display()),
+        None => println!("warn  no config.toml yet — run `llamux init`"),
+    }
 
     match backend::find_llama_server(&cfg) {
         Ok(path) => println!("ok    llama-server: {}", path.display()),
@@ -571,13 +584,35 @@ fn doctor(cfg: Config) -> Result<()> {
     Ok(())
 }
 
-fn init(cfg: Config, path: Option<&std::path::Path>, force: bool) -> Result<()> {
-    let target = path.map(|p| p.to_path_buf()).unwrap_or_else(crate::config::default_config_path);
+fn init(path: Option<&std::path::Path>, force: bool) -> Result<()> {
+    // Always write defaults rather than the loaded config: an install folder is
+    // meant to be copyable, so it should not inherit absolute paths or tuning
+    // from whatever happens to be configured right now.
+    let mut cfg = Config::default();
+    // Relative, so the folder resolves wherever it ends up. `Config::load`
+    // anchors relative paths to the config file.
+    cfg.models_dir = PathBuf::from("models");
+
+    let target =
+        path.map(|p| p.to_path_buf()).unwrap_or_else(crate::config::default_config_path);
     if target.exists() && !force {
         bail!("{} already exists (use --force to overwrite)", target.display());
     }
     let written = cfg.save(Some(&target))?;
-    println!("Wrote {}", written.display());
+    let root = written.parent().unwrap_or(std::path::Path::new("."));
+    std::fs::create_dir_all(root.join("models"))?;
+
+    println!("Install folder ready at {}\n", root.display());
+    println!("  llamux.exe");
+    println!("  config.toml");
+    println!("  models\\           <- .gguf files go here");
+    println!("  llama.cpp\\        <- unzip a llama.cpp release here");
+    println!(
+        "\nGet llama.cpp from https://github.com/ggml-org/llama.cpp/releases\n\
+         The vulkan build travels best: it runs on NVIDIA, AMD and Intel GPUs\n\
+         with only the graphics driver, and needs no CUDA toolkit."
+    );
+    println!("\nThen: llamux pull llama-3.2-3b-instruct");
     Ok(())
 }
 

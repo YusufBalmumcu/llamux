@@ -9,7 +9,7 @@
 mod backend;
 mod cli;
 mod config;
-mod models;
+mod model_handler;
 mod server;
 mod system;
 

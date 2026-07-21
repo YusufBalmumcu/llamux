@@ -6,7 +6,7 @@
 
 use serde::Serialize;
 
-use crate::models::ModelEntry;
+use crate::model_handler::ModelEntry;
 
 /// Scratch space llama.cpp allocates for compute buffers, independent of the
 /// model. Measured empirically across backends; deliberately generous.

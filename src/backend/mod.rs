@@ -19,7 +19,7 @@ use tokio::process::{Child, Command};
 use tokio::sync::Mutex;
 
 use crate::config::Config;
-use crate::models::ModelEntry;
+use crate::model_handler::ModelEntry;
 use plan::OffloadPlan;
 
 /// Per-load overrides; anything left `None` falls back to the config file.
@@ -358,55 +358,38 @@ pub fn find_llama_server(cfg: &Config) -> Result<PathBuf> {
 
     let exe = if cfg!(windows) { "llama-server.exe" } else { "llama-server" };
 
-    if let Some(found) = which(exe) {
-        return Ok(found);
-    }
-    // Conventional install spots, so a manual llama.cpp unzip just works.
+    // Everything lives beside the binary, so there are only two places to look
+    // and both are inside the install folder. Each probe is logged, because a
+    // silent "could not find" is far harder to diagnose than a list of misses.
+    let mut probed = Vec::new();
     for dir in candidate_dirs() {
         let candidate = dir.join(exe);
         if candidate.is_file() {
+            tracing::debug!("llama-server: {} -> found", dir.display());
             return Ok(candidate);
         }
+        tracing::debug!("llama-server: {} -> miss", dir.display());
+        probed.push(dir.display().to_string());
     }
 
     bail!(
         "could not find `{exe}`.\n\
-         Install llama.cpp (https://github.com/ggml-org/llama.cpp/releases), then either\n\
-         put it on PATH, drop it next to the llamux binary, or set `llama_server_path`\n\
-         in {}.",
-        crate::config::default_config_path().display()
+         Download llama.cpp (https://github.com/ggml-org/llama.cpp/releases) and unzip it\n\
+         into {}, or set `llama_server_path` in {}.\n\
+         Looked in: {}",
+        preferred_install_dir().display(),
+        crate::config::default_config_path().display(),
+        probed.join(", ")
     )
 }
 
-fn which(exe: &str) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
-        .map(|dir| dir.join(exe))
-        .find(|p| p.is_file())
-}
-
+/// Where llama.cpp is looked for, nearest first.
 fn candidate_dirs() -> Vec<PathBuf> {
-    let mut dirs = Vec::new();
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(parent) = exe.parent()
-    {
-        dirs.push(parent.to_path_buf());
-        dirs.push(parent.join("llama.cpp"));
-    }
-    if let Some(data) = dirs::data_dir() {
-        dirs.push(data.join("llamux").join("llama.cpp"));
-    }
-    if let Some(home) = dirs::home_dir() {
-        dirs.push(home.join("llama.cpp"));
-        dirs.push(home.join(".local").join("bin"));
-    }
-    dirs
+    let root = crate::config::root();
+    vec![root.join("llama.cpp"), root]
 }
 
-/// Where a user should unzip a llama.cpp release for auto-discovery.
+/// Where a user should unzip a llama.cpp release.
 pub fn preferred_install_dir() -> PathBuf {
-    dirs::data_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("llamux")
-        .join("llama.cpp")
+    crate::config::root().join("llama.cpp")
 }

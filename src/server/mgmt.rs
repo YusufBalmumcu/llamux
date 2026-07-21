@@ -10,8 +10,8 @@ use serde_json::{Value, json};
 use super::AppState;
 use super::error::{ApiError, ApiResult};
 use crate::backend::LoadOptions;
-use crate::models::catalog;
-use crate::models::download;
+use crate::model_handler::catalog;
+use crate::model_handler::download;
 
 pub fn routes() -> Router<AppState> {
     Router::new()

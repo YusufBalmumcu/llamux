@@ -17,8 +17,8 @@ use tower_http::trace::TraceLayer;
 
 use crate::backend::{Backend, LoadOptions};
 use crate::config::Config;
-use crate::models::download::Downloads;
-use crate::models::{ModelEntry, Registry};
+use crate::model_handler::download::Downloads;
+use crate::model_handler::{ModelEntry, Registry};
 use error::{ApiError, ApiResult};
 
 #[derive(Clone)]

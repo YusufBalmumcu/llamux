@@ -43,11 +43,46 @@ next `llamux list`.
 
 ## Install
 
-1. Build llamux: `cargo build --release` → `target/release/llamux`
-2. Install llama.cpp: grab a [release](https://github.com/ggml-org/llama.cpp/releases)
-   for your platform and either put `llama-server` on `PATH`, drop it next to
-   the llamux binary, or point `llama_server_path` at it in the config.
-3. `llamux doctor` verifies both, plus GPU detection and the models directory.
+llamux is portable: it resolves everything relative to its own binary and never
+touches your user profile. The install folder *is* this repository.
+
+```powershell
+cargo build --release
+copy target\release\llamux.exe .          # the binary must sit beside its data
+```
+
+Then unzip a [llama.cpp release](https://github.com/ggml-org/llama.cpp/releases)
+into `llama.cpp\`, and check it:
+
+```powershell
+.\llamux.exe doctor
+.\llamux.exe pull qwen2.5-3b-instruct
+.\llamux.exe
+```
+
+The resulting layout — `llamux.exe`, `llama.cpp/`, `models/` and the optional
+`config.toml` are all gitignored:
+
+```
+llamux/
+├── llamux.exe        copied from target/release
+├── config.toml       optional; `llamux init` writes one
+├── llama.cpp/        unzip a release here
+├── models/           .gguf files
+└── src/              the code
+```
+
+Copy that folder anywhere — another drive, another machine, a USB stick — and it
+keeps working. Relative paths in the config resolve against the config file, not
+the working directory, so it survives being moved.
+
+For a build you intend to carry around, prefer the **vulkan** llama.cpp release:
+33 MB against 179 MB for CUDA, and it runs on NVIDIA, AMD and Intel GPUs with
+only the graphics driver. The CUDA build additionally expects the CUDA runtime
+DLLs to already be on the target machine.
+
+> `cargo install --path .` is not the way to install llamux — the binary would
+> land in `~/.cargo/bin` and look for its models there.
 
 ## GPU offload
 
@@ -83,20 +118,22 @@ Management:
 
 ## Configuration
 
-TOML, at `%APPDATA%\llamux\config.toml` (Windows) or `~/.config/llamux/config.toml`.
-`llamux init` writes one filled with the current defaults.
+Optional. `config.toml` sits beside the binary; without one the defaults below
+apply. `llamux init` writes it and creates `models/`.
+
+Relative paths resolve against the config file, so the folder can be moved.
 
 ```toml
-models_dir = "C:\\Users\\you\\AppData\\Roaming\\llamux\\models"
+models_dir = "models"
 host = "127.0.0.1"
 port = 8080
 open_browser = true
-# llama_server_path = "C:\\tools\\llama.cpp\\llama-server.exe"
+# llama_server_path = "llama.cpp/llama-server.exe"   # otherwise auto-discovered
 
 [backend]
 port = 8081
-ctx_size = 4096
-# n_gpu_layers = 33      # omit to auto-detect from free VRAM
+ctx_size = 0           # 0 = size from the model's trained window and free VRAM
+# n_gpu_layers = 33    # omit to compute from free VRAM
 parallel = 1
 flash_attn = true
 vram_headroom_mb = 1024
@@ -104,15 +141,20 @@ startup_timeout_secs = 180
 extra_args = []
 ```
 
+Config is read once at startup — restart llamux after editing it.
+
 ## Layout
 
 | Module | Responsibility |
 | --- | --- |
 | `server` | HTTP API, SSE proxying, embedded web UI |
-| `backend` | `llama-server` lifecycle, GPU offload planning |
-| `models` | catalog, HuggingFace downloads, GGUF metadata, registry |
-| `config` | TOML config |
+| `backend` | `llama-server` lifecycle, GPU offload planning, process guards |
+| `model_handler` | catalog, HuggingFace downloads, GGUF metadata, registry |
+| `config` | TOML config, install-folder paths |
 | `system` | RAM and VRAM detection |
+
+`model_handler` is named that way to keep it distinct from `models/`, which
+holds the actual GGUF files.
 
 ## Licence
 
