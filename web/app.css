@@ -80,8 +80,57 @@ body {
 main { overflow: hidden; display: flex; }
 .view { display: none; width: 100%; overflow-y: auto; padding: 20px; }
 .view.active { display: block; }
-#view-chat { display: none; flex-direction: column; padding: 0; }
-#view-chat.active { display: flex; }
+#view-chat { display: none; padding: 0; }
+#view-chat.active { display: grid; grid-template-columns: 232px minmax(0, 1fr); }
+.chat-main { display: flex; flex-direction: column; min-width: 0; }
+
+/* ---- Saved conversations ---- */
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-right: 1px solid var(--border);
+  background: var(--panel);
+  overflow-y: auto;
+}
+.sidebar > button { flex: 0 0 auto; }
+.chat-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; }
+.chat-list li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: var(--radius);
+  padding: 2px 2px 2px 9px;
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 13px;
+}
+.chat-list li:hover { background: var(--panel-2); color: var(--text); }
+.chat-list li.current { background: var(--panel-2); color: var(--text); border-left: 2px solid var(--accent); padding-left: 7px; }
+.chat-list .name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 6px 0;
+}
+/* Row actions stay hidden until hover so the list reads as plain titles. */
+.chat-list .act {
+  border: none;
+  background: none;
+  color: var(--muted);
+  padding: 4px 6px;
+  border-radius: 4px;
+  font-size: 12px;
+  line-height: 1;
+  visibility: hidden;
+}
+.chat-list li:hover .act, .chat-list li:focus-within .act { visibility: visible; }
+.chat-list .act:hover { color: var(--text); background: var(--bg); }
+.chat-list .act.del:hover { color: var(--danger); }
+.sidebar .empty-note { color: var(--muted); font-size: 12.5px; padding: 6px 2px; }
 
 /* ---- Chat ---- */
 .messages { flex: 1; overflow-y: auto; padding: 24px 20px; }
@@ -202,3 +251,9 @@ button.danger { border-color: var(--danger); color: var(--danger); }
   color: var(--muted);
 }
 .stat.right { margin-left: auto; }
+
+@media (max-width: 760px) {
+  /* Sidebar becomes a short horizontal strip so the chat keeps the space. */
+  #view-chat.active { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .sidebar { border-right: none; border-bottom: 1px solid var(--border); max-height: 30vh; }
+}

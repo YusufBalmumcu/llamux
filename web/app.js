@@ -2,7 +2,12 @@
 // binary. Talks to the same HTTP API any other client would use.
 
 const $ = (sel) => document.querySelector(sel);
-const state = { models: [], catalog: [], loaded: null, history: [], abort: null };
+const state = {
+  models: [], catalog: [], loaded: null, abort: null,
+  // Current conversation. `history` mirrors what is on the server so a turn
+  // can be sent without re-reading the database.
+  chatId: null, history: [], chats: [],
+};
 
 // ---- helpers ---------------------------------------------------------------
 
@@ -249,6 +254,105 @@ function renderDownloads(downloads) {
   }
 }
 
+// ---- saved conversations ---------------------------------------------------
+
+async function loadChats() {
+  state.chats = (await api("/chats")).chats;
+  const list = $("#chat-list");
+  list.innerHTML = "";
+
+  if (!state.chats.length) {
+    const note = el("li", "empty-note", "No saved chats yet.");
+    note.style.cursor = "default";
+    list.append(note);
+    return;
+  }
+
+  for (const chat of state.chats) {
+    const row = el("li", chat.id === state.chatId ? "current" : null);
+    row.tabIndex = 0;
+
+    const name = el("span", "name", chat.title);
+    name.title = `${chat.message_count} message${chat.message_count === 1 ? "" : "s"}`
+      + (chat.model ? ` · ${chat.model}` : "");
+    name.onclick = () => openChat(chat.id);
+    row.append(name);
+
+    const ren = el("button", "act", "✎");
+    ren.type = "button";
+    ren.title = "Rename";
+    ren.onclick = async (e) => {
+      e.stopPropagation();
+      const title = prompt("Rename conversation", chat.title);
+      if (!title || title === chat.title) return;
+      await api(`/chats/${chat.id}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ title }),
+      });
+      loadChats();
+    };
+    row.append(ren);
+
+    const del = el("button", "act del", "✕");
+    del.type = "button";
+    del.title = "Delete";
+    del.onclick = async (e) => {
+      e.stopPropagation();
+      if (!confirm(`Delete "${chat.title}"?`)) return;
+      await api(`/chats/${chat.id}`, { method: "DELETE" });
+      if (state.chatId === chat.id) newChat();
+      loadChats();
+    };
+    row.append(del);
+
+    list.append(row);
+  }
+}
+
+/// Start a fresh conversation. The row is only created on the server once you
+/// actually send something, so clicking around doesn't litter the sidebar.
+function newChat() {
+  state.chatId = null;
+  state.history = [];
+  $("#messages").innerHTML =
+    `<div class="empty" id="chat-empty">
+       <h1>Local inference, OpenAI-shaped</h1>
+       <p>Pick a model and start typing. Prompts are formatted with the chat
+          template embedded in each GGUF, so every family works unchanged.</p>
+       <p class="muted">Conversations are saved to <code>chats.db</code> next to the binary.</p>
+     </div>`;
+  loadChats();
+}
+
+async function openChat(id) {
+  const data = await api(`/chats/${id}`);
+  state.chatId = id;
+  state.history = data.messages.map((m) => ({ role: m.role, content: m.content }));
+
+  $("#messages").innerHTML = "";
+  for (const m of data.messages) addMessage(m.role, m.content);
+
+  const chat = state.chats.find((c) => c.id === id);
+  if (chat?.model && state.models.some((m) => m.id === chat.model)) {
+    $("#model-select").value = chat.model;
+  }
+  loadChats();
+}
+
+/// Persist one turn. Never allowed to break the chat — if saving fails the
+/// conversation still works, it just isn't recorded.
+async function saveTurn(role, content, model) {
+  if (!state.chatId) return;
+  try {
+    await api(`/chats/${state.chatId}/messages`, json({ role, content, model }));
+  } catch (err) {
+    console.warn("could not save message:", err.message);
+  }
+}
+
+$("#new-chat").addEventListener("click", newChat);
+
 // ---- chat ------------------------------------------------------------------
 
 const promptBox = $("#prompt");
@@ -285,6 +389,16 @@ $("#composer").addEventListener("submit", async (e) => {
   promptBox.style.height = "auto";
   addMessage("user", text);
   state.history.push({ role: "user", content: text });
+
+  // Create the conversation lazily, on the first message that's actually sent.
+  if (!state.chatId) {
+    try {
+      state.chatId = (await api("/chats", json({ model }))).id;
+    } catch (err) {
+      console.warn("could not create conversation:", err.message);
+    }
+  }
+  await saveTurn("user", text, model);
 
   const body = addMessage("assistant", "");
   body.classList.add("cursor");
@@ -335,7 +449,16 @@ $("#composer").addEventListener("submit", async (e) => {
       }
     }
     state.history.push({ role: "assistant", content: answer });
+    await saveTurn("assistant", answer, model);
+    loadChats();
   } catch (err) {
+    // A stopped or failed generation still saves whatever arrived, so the
+    // transcript matches what you actually saw.
+    if (answer) {
+      state.history.push({ role: "assistant", content: answer });
+      await saveTurn("assistant", answer, model);
+      loadChats();
+    }
     if (err.name !== "AbortError") {
       body.textContent = answer;
       // Running out of context is the one error a user can act on directly,
@@ -361,4 +484,5 @@ $("#stop").addEventListener("click", () => state.abort?.abort());
 
 poll();
 loadModels();
+loadChats();
 setInterval(poll, 1500);

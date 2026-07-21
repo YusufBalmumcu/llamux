@@ -21,19 +21,27 @@
   <main>
     <!-- Chat -->
     <section class="view active" id="view-chat">
-      <div class="messages" id="messages">
-        <div class="empty" id="chat-empty">
-          <h1>Local inference, OpenAI-shaped</h1>
-          <p>Pick a model and start typing. Prompts are formatted with the chat
-             template embedded in each GGUF, so every family works unchanged.</p>
+      <aside class="sidebar" id="sidebar">
+        <button type="button" id="new-chat" class="primary">New chat</button>
+        <ul class="chat-list" id="chat-list"></ul>
+      </aside>
+
+      <div class="chat-main">
+        <div class="messages" id="messages">
+          <div class="empty" id="chat-empty">
+            <h1>Local inference, OpenAI-shaped</h1>
+            <p>Pick a model and start typing. Prompts are formatted with the chat
+               template embedded in each GGUF, so every family works unchanged.</p>
+            <p class="muted">Conversations are saved to <code>chats.db</code> next to the binary.</p>
+          </div>
         </div>
+        <form class="composer" id="composer">
+          <select id="model-select" title="Model"></select>
+          <textarea id="prompt" rows="1" placeholder="Send a message…" autocomplete="off"></textarea>
+          <button type="submit" id="send">Send</button>
+          <button type="button" id="stop" class="danger" hidden>Stop</button>
+        </form>
       </div>
-      <form class="composer" id="composer">
-        <select id="model-select" title="Model"></select>
-        <textarea id="prompt" rows="1" placeholder="Send a message…" autocomplete="off"></textarea>
-        <button type="submit" id="send">Send</button>
-        <button type="button" id="stop" class="danger" hidden>Stop</button>
-      </form>
     </section>
 
     <!-- Installed models -->
