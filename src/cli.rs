@@ -287,9 +287,12 @@ fn show_catalog(filter: Option<&str>) {
     println!("Any other GGUF:  llamux pull <hf-repo> --file <name.gguf>");
 }
 
-/// Proof-of-concept path, and a genuinely useful command: boot the orchestrator
-/// on an ephemeral port, load the model, and stream a completion back through
-/// our own HTTP API — so this exercises the same code an OpenAI client hits.
+/// Stream a completion to the console.
+///
+/// If a `llamux serve` is already running we talk to it; only one process can
+/// own the backend port, and a second copy of the same weights would be a
+/// waste of VRAM anyway. Otherwise we boot the orchestrator on an ephemeral
+/// port and go through our own HTTP API — the same path an OpenAI client hits.
 async fn run_completion(
     cfg: Config,
     model: &str,
@@ -298,6 +301,19 @@ async fn run_completion(
     ngl: Option<u32>,
 ) -> Result<()> {
     let client = http_client()?;
+
+    if let Some(base) = running_server(&client, &cfg).await {
+        eprintln!("Using the llamux already running at {base}\n");
+        if ctx_size.is_some() || ngl.is_some() {
+            eprintln!(
+                "note: --ctx-size and --ngl are ignored when attaching to a running \
+                 server; use POST /models/load to change them\n"
+            );
+        }
+        // The server resolves the model name and loads it on demand.
+        return chat_loop(&client, &format!("{base}/v1/chat/completions"), model, prompt).await;
+    }
+
     let state = build_state(cfg)?;
 
     let entry = state
@@ -322,6 +338,34 @@ async fn run_completion(
     eprintln!("Orchestrator on http://{addr}\n");
 
     let url = format!("http://{addr}/v1/chat/completions");
+    let result = chat_loop(&client, &url, &entry.id, prompt).await;
+
+    state.backend.unload().await?;
+    server.abort();
+    result
+}
+
+/// Detect a `llamux serve` already listening on the configured address.
+async fn running_server(client: &reqwest::Client, cfg: &Config) -> Option<String> {
+    let base = format!("http://{}:{}", cfg.host, cfg.port);
+    let resp = client
+        .get(format!("{base}/status"))
+        .timeout(std::time::Duration::from_millis(1500))
+        .send()
+        .await
+        .ok()?;
+    // Confirm it is actually llamux and not something else on the port.
+    let body: Value = resp.json().await.ok()?;
+    body.get("version").is_some().then_some(base)
+}
+
+/// One-shot or interactive chat against an orchestrator endpoint.
+async fn chat_loop(
+    client: &reqwest::Client,
+    url: &str,
+    model: &str,
+    prompt: String,
+) -> Result<()> {
     let interactive = prompt.trim().is_empty();
     let mut history: Vec<Value> = Vec::new();
 
@@ -343,7 +387,7 @@ async fn run_completion(
         };
 
         history.push(json!({ "role": "user", "content": turn }));
-        let reply = stream_chat(&client, &url, &entry.id, &history).await?;
+        let reply = stream_chat(client, url, model, &history).await?;
         history.push(json!({ "role": "assistant", "content": reply }));
 
         if !interactive {
@@ -351,9 +395,6 @@ async fn run_completion(
         }
         println!();
     }
-
-    state.backend.unload().await?;
-    server.abort();
     Ok(())
 }
 

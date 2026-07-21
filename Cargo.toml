@@ -34,3 +34,7 @@ lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# Job objects, so llama-server cannot outlive the orchestrator.
+[target."cfg(windows)".dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_JobObjects"] }

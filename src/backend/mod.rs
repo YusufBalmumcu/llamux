@@ -4,6 +4,7 @@
 //! current process and starts a new one — llama.cpp holds the weights in the
 //! child's address space, so this is also how memory is reclaimed.
 
+pub mod guard;
 pub mod plan;
 
 use std::path::PathBuf;
@@ -135,6 +136,10 @@ impl Backend {
         tracing::info!("{}: {}", model.id, plan.reason);
 
         let exe = self.executable()?;
+        // Refuse to start if something already owns the port, so we can never
+        // mistake a stranger's health response for our own child's.
+        guard::ensure_port_free(&self.cfg.backend.host, self.cfg.backend.port).await?;
+
         let args = self.build_args(model, ctx_size, plan.n_gpu_layers, opts);
         tracing::debug!("spawning {} {}", exe.display(), args.join(" "));
 
@@ -153,6 +158,9 @@ impl Backend {
         let mut child = cmd
             .spawn()
             .with_context(|| format!("spawning {}", exe.display()))?;
+
+        // Tie the child's lifetime to ours before anything else can fail.
+        guard::tie_to_parent(&child)?;
 
         let log = Arc::new(Mutex::new(Vec::new()));
         pump_output(&mut child, log.clone());

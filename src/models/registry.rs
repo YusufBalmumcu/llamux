@@ -102,8 +102,23 @@ impl Registry {
                 Ok(md) => {
                     self.models.insert(id.clone(), entry_from(&id, &path, size, &md, source));
                 }
+                // A GGUF we cannot read is usually transient — most often the
+                // file is mapped by a running llama-server. Dropping it would
+                // make an installed model look uninstalled, so register what we
+                // know from the filename and let the next sync fill in the rest.
+                Err(err) if !self.models.contains_key(&id) => {
+                    tracing::warn!(
+                        "{} is installed but its metadata could not be read ({err:#}); \
+                         listing it with limited detail",
+                        path.display()
+                    );
+                    self.models.insert(
+                        id.clone(),
+                        entry_from(&id, &path, size, &GgufMetadata::default(), source),
+                    );
+                }
                 Err(err) => {
-                    tracing::warn!("skipping {}: {err:#}", path.display());
+                    tracing::debug!("keeping cached metadata for {}: {err:#}", path.display());
                 }
             }
         }
@@ -124,9 +139,17 @@ impl Registry {
         Ok(entry)
     }
 
+    /// Persist the cache atomically.
+    ///
+    /// `fs::write` truncates before writing, so being killed mid-save leaves a
+    /// zero-length `registry.json`. Writing to a sibling file and renaming
+    /// means a reader sees either the old contents or the new ones.
     pub fn save(&self) -> Result<()> {
-        let text = serde_json::to_string_pretty(self)?;
-        std::fs::write(Self::file(&self.dir), text)?;
+        let target = Self::file(&self.dir);
+        let tmp = target.with_extension("json.tmp");
+        std::fs::write(&tmp, serde_json::to_string_pretty(self)?)?;
+        std::fs::rename(&tmp, &target)
+            .with_context(|| format!("replacing {}", target.display()))?;
         Ok(())
     }
 
