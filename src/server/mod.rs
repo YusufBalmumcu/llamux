@@ -1,5 +1,6 @@
 //! HTTP surface: OpenAI-compatible inference, management API, and the web UI.
 
+pub mod chats;
 pub mod error;
 pub mod mgmt;
 pub mod openai;
@@ -16,6 +17,7 @@ use tower_http::cors::CorsLayer;
 use tower_http::trace::TraceLayer;
 
 use crate::backend::{Backend, LoadOptions};
+use crate::chat::ChatStore;
 use crate::config::Config;
 use crate::model_handler::download::Downloads;
 use crate::model_handler::{ModelEntry, Registry};
@@ -27,16 +29,24 @@ pub struct AppState {
     pub backend: Arc<Backend>,
     pub registry: Arc<RwLock<Registry>>,
     pub downloads: Downloads,
+    pub chats: Arc<ChatStore>,
     pub client: reqwest::Client,
 }
 
 impl AppState {
-    pub fn new(cfg: Config, backend: Arc<Backend>, registry: Registry, client: reqwest::Client) -> Self {
+    pub fn new(
+        cfg: Config,
+        backend: Arc<Backend>,
+        registry: Registry,
+        chats: ChatStore,
+        client: reqwest::Client,
+    ) -> Self {
         Self {
             cfg: Arc::new(cfg),
             backend,
             registry: Arc::new(RwLock::new(registry)),
             downloads: Downloads::default(),
+            chats: Arc::new(chats),
             client,
         }
     }
@@ -68,6 +78,7 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .merge(openai::routes())
         .merge(mgmt::routes())
+        .merge(chats::routes())
         .merge(ui_routes())
         // The UI is same-origin, but permissive CORS lets other local tools
         // (and browser-based OpenAI clients) talk to the API too.

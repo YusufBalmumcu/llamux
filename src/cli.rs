@@ -10,6 +10,7 @@ use futures_util::StreamExt;
 use serde_json::{Value, json};
 
 use crate::backend::{self, Backend, LoadOptions};
+use crate::chat::{ChatStore, export};
 use crate::config::Config;
 use crate::model_handler::download;
 use crate::model_handler::{Registry, catalog};
@@ -83,6 +84,15 @@ pub enum Command {
         #[arg(long, value_name = "N")]
         ngl: Option<u32>,
     },
+    /// Export stored conversations as JSONL fine-tuning data.
+    Export {
+        /// Output file.
+        #[arg(short, long, default_value = "training-data.jsonl")]
+        out: PathBuf,
+        /// Skip conversations with fewer than this many user/assistant pairs.
+        #[arg(long, default_value_t = 2)]
+        min_turns: usize,
+    },
     /// Show detected hardware, config paths, and backend state.
     Status,
     /// Delete an installed model.
@@ -131,6 +141,7 @@ pub async fn run(cli: Cli) -> Result<()> {
         Command::Run { model, prompt, ctx_size, ngl } => {
             run_completion(cfg, &model, prompt.join(" "), ctx_size, ngl).await
         }
+        Command::Export { out, min_turns } => export_training_data(&out, min_turns),
         Command::Status => status(cfg).await,
         Command::Rm { model } => remove(cfg, &model),
         Command::Doctor => doctor(cfg),
@@ -153,8 +164,9 @@ fn build_state(cfg: Config) -> Result<AppState> {
     cfg.ensure_models_dir()?;
     let client = http_client()?;
     let registry = Registry::open(&cfg.models_dir)?;
+    let chats = ChatStore::open(&crate::config::root().join("chats.db"))?;
     let backend = Arc::new(Backend::new(cfg.clone(), client.clone()));
-    Ok(AppState::new(cfg, backend, registry, client))
+    Ok(AppState::new(cfg, backend, registry, chats, client))
 }
 
 async fn serve(cfg: Config, preload: Option<String>) -> Result<()> {
@@ -455,6 +467,19 @@ async fn stream_chat(
 
     println!();
     Ok(answer)
+}
+
+fn export_training_data(out: &std::path::Path, min_turns: usize) -> Result<()> {
+    let store = ChatStore::open(&crate::config::root().join("chats.db"))?;
+    let (chats, messages) = store.stats()?;
+    if chats == 0 {
+        bail!("no conversations stored yet — chat in the web UI first");
+    }
+    println!("{chats} conversation(s), {messages} message(s) stored");
+
+    let summary = export::to_jsonl(&store, out, min_turns)?;
+    print!("{}", export::next_steps(out, &summary));
+    Ok(())
 }
 
 async fn status(cfg: Config) -> Result<()> {

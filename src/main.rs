@@ -7,6 +7,7 @@
 //! exit rather than a hope that an allocator returns memory to the OS.
 
 mod backend;
+mod chat;
 mod cli;
 mod config;
 mod model_handler;
